@@ -1,3 +1,5 @@
+[简体中文](README.md) · [English](README.en.md)
+
 # umbriel-noctalia-dotfiles
 
 一套能每天用的 [Umbriel](https://docs.noctalia.dev/umbriel/) + [Noctalia](https://noctalia.dev/)
