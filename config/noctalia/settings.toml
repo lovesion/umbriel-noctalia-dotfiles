@@ -1,0 +1,235 @@
+# Noctalia shell settings — sanitized copy of my daily driver.
+#
+# This is the big state file at ~/.local/state/noctalia/settings.toml, not the
+# small ~/.config/noctalia/config.toml. Noctalia writes it itself; replace it
+# while the shell is stopped, or edit through the settings UI.
+#
+# Machine-specific things were removed on purpose: wallpaper paths, location,
+# Steam account, local plugins, and the per-output lockscreen layout. Noctalia
+# rebuilds the last one on first lock.
+
+config_version = 20
+
+[accessibility]
+font_scale = 1.0
+ui_scale = 1.25          # 2560x1600 laptop panel; set 1.0 on a normal-DPI screen
+
+# ── Bars ─────────────────────────────────────────────────────────────────────
+# Two bars: a thin one on top for state, one on the bottom for window tasks.
+# Widget names below (bar_3, bar_4, ...) are just instance ids; the type is
+# declared in the [widget.*] sections further down.
+
+[bar]
+order = [ "top", "bottom" ]
+
+    [bar.top]
+    background_opacity = 0.4999999888241291
+    contact_shadow = true
+    enabled = true
+    font_scale = 1.0
+    margin_edge = 3
+    margin_ends = 2
+    margin_opposite_edge = 3
+    position = "top"
+    scale = 1.25
+    thickness = 24
+    start = [
+        "launcher",
+        "bar_4",
+        "settings_2",
+        "bar_3",
+        "workspaces",
+        "active_window"
+    ]
+    center = [ "super-caffeine", "date", "clock", "media", "bar_5", "audio_visualizer" ]
+    end = [
+        "network",
+        "bluetooth",
+        "volume",
+        "brightness",
+        "screenoff",
+        "battery",
+        "control-center",
+        "session",
+        "tray",
+        "screenshot",
+        "recorder",
+        "notifications"
+    ]
+
+        # Scroll over an empty spot on the top bar to change workspace.
+        # The bar otherwise eats wheel events, so this is the only way to keep
+        # Mod+wheel on the desktop working while the pointer is on a widget.
+        [bar.top.dead_zone.actions]
+        scroll_down = "workspace-switch next"
+        scroll_up = "workspace-switch prev"
+
+    [bar.bottom]
+    background_opacity = 0.7499999832361937
+    border = "on_hover"
+    enabled = true
+    font_scale = 1.0
+    margin_edge = 3
+    margin_ends = 2
+    margin_opposite_edge = 3
+    position = "bottom"
+    scale = 1.25
+    thickness = 24
+    start = [ "network_tx", "network_rx", "cpu", "ram" ]
+    center = [ "taskbar" ]
+    end = [ "clipboard", "lock_keys" ]
+
+[control_center.media]
+show_visualizer = false
+
+[dock]
+icon_size = 60
+smart_auto_hide = true
+
+[idle.behavior.screen-off]
+action = "screen_off"
+enabled = true
+timeout = 300
+
+[keybinds]
+validate = [ "Return", "KP_Enter" ]
+
+# No [location] block: set your own city in the settings UI if you enable the
+# weather widget. I keep it out of the repo together with the wallpaper paths.
+
+[notification]
+colorize_icons = true
+
+# ── Plugins ──────────────────────────────────────────────────────────────────
+# Everything here comes from a public source and can be fetched by the plugin
+# store. My private local/ plugins are intentionally not listed.
+
+[plugins]
+enabled = [
+    "nocode-96/cmd-runner",
+    "noctalia/umbriel-companion",
+    "noctalia/screen_recorder",
+    "prponkshe/umbriel-displays",
+    "0rz0rz0rz/umbriel-settings",
+    "bagusk99/super-caffeine",
+    "lowcache/dropkitty",
+    "tordex/stdout",
+    "nightwatch75/file-search",
+    "noctalia/lyrics"
+]
+
+    [[plugins.source]]
+    kind = "git"
+    location = "https://github.com/noctalia-dev/official-plugins"
+    name = "official"
+
+    [[plugins.source]]
+    kind = "git"
+    location = "https://github.com/noctalia-dev/community-plugins"
+    name = "community"
+
+    [[plugins.source]]
+    kind = "git"
+    location = "https://github.com/Lemonadepu21/NoctaliaLyric.git"
+    name = "NoctaliaLyric"
+
+# ── Shell ────────────────────────────────────────────────────────────────────
+
+[shell]
+font_family = "Noto Sans"
+umbriel_audio_provider_enabled = true
+
+    [shell.launcher]
+    default_view = "all"
+
+    [shell.screen_corners]
+    size = 1
+
+    [shell.screenshot]
+    save_to_file = false
+
+    [shell.window_switcher]
+    style = "grid"
+
+[theme]
+builtin = "Noctalia"
+community_palette = "Vesper"
+mode = "dark"
+source = "community"
+wallpaper_scheme = "vibrant"
+
+    [theme.templates]
+    community_ids = [ "claude-code" ]
+
+# ── Widget instances ─────────────────────────────────────────────────────────
+
+[widget.active_window]
+empty_label = "Desktop"
+max_length = 500
+show_empty_label = true
+
+[widget.bar_3]
+type = "noctalia/umbriel-companion:bar"
+
+[widget.bar_4]
+type = "prponkshe/umbriel-displays:bar"
+
+[widget.bar_5]
+auto_size = true
+display_mode = "lyrics"
+hide_when_idle = true
+hide_when_loading = true
+hide_when_no_lyrics = true
+show_glyph = false
+type = "noctalia/lyrics:bar"
+
+[widget.clipboard]
+font_scale = 1.0
+glyph = "clipboard"
+scale = 1.0
+
+[widget.clock]
+format = "{:%H:%M:%S}"
+
+[widget.date]
+font_family = "Noto Sans"
+format = "{:%B %d日 星期%a}"
+
+[widget.launcher]
+glyph = "apps"
+
+[widget.lock_keys]
+display = "full"
+hide_when_off = true
+
+[widget.media]
+hide_when_idle = true
+hide_when_no_media = true
+show_progress = true
+title_scroll = "always"
+
+[widget.recorder]
+type = "noctalia/screen_recorder:recorder"
+
+[widget.settings_2]
+type = "0rz0rz0rz/umbriel-settings:settings"
+
+[widget.screenoff]
+glyph = "device-desktop-off"
+tooltip = "Screen off"
+type = "custom_button"
+
+    [widget.screenoff.actions]
+    left = "dpms-off"
+
+[widget.screenshot]
+capsule = false
+
+[widget.super-caffeine]
+type = "bagusk99/super-caffeine:super-caffeine"
+
+[widget.taskbar]
+group_single_icon_per_app = true
+show_all_outputs = true
+show_window_title = true
+taskbar_max_width = 5060

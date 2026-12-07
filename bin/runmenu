@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# runmenu — Alt+F2 运行命令菜单（wofi --show run），重复按键 toggle：开着就关，没开就开。
+if pgrep -x wofi >/dev/null 2>&1; then
+  pkill -x wofi 2>/dev/null || true
+  exit 0
+fi
+exec wofi --show run

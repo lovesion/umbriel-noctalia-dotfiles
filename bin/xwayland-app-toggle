@@ -1,0 +1,347 @@
+#!/usr/bin/env python3
+"""xwayland-app-toggle <wechat|qq>
+干净地「显隐」XWayland 应用（微信 / QQ）。
+
+移植自 Umbriel 方案（~/.local/bin/xwayland-app-toggle 原版），
+按当前合成器自动选择后端：
+- Umbriel：umbriel windows --json / window-minimize / window-focus。
+- 没有 Umbriel IPC 的合成器（labwc 等）：等价映射到 X11 侧
+  （WM_STATE / WM_CHANGE_STATE 最小化 / _NET_ACTIVE_WINDOW 激活）。
+
+逻辑与 Umbriel 原版保持一致：
+  可见且聚焦 -> 最小化；最小化/隐藏 -> 还原并聚焦；可见但被盖住 -> 置顶聚焦；
+  不在窗口列表（收进托盘 / 没开）-> 先试 SNI Activate（等同点托盘图标），
+  再退回启动应用。
+
+关键点(为什么不用移出屏幕/xdotool windowmap 伪造显示)：
+- 移出屏幕会让合成器停止合成该窗口,应用帧回调停摆,唤回时是黑框/空框。
+- 外部 map 一个应用自己收进托盘的窗口，应用不认为自己可见、不重绘，实测是黑框。
+- 正解:窗口可见时用「最小化」收起(窗口保持存活,缓冲不丢),
+  应用在托盘时用 StatusNotifierItem 的 Activate 唤出
+  —— 这正是「点系统托盘图标」在做的事,应用会自行 map + 渲染 + 聚焦。
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+APP = sys.argv[1] if len(sys.argv) > 1 else ""
+
+CONFIG = {
+    "wechat": {
+        "app_ids": ["wechat"],
+        # 无窗口时靠这些特征在 X11 树里找(WM_STATE 存在即可,含 Withdrawn)
+        "win_class": "wechat",
+        "win_name": None,
+        # win_class 找不到时的兜底(不同版本 WM_CLASS / 标题不一致)
+        "win_name_alt": "(WeChat|微信)",
+        # 应用未运行时用于探测进程
+        "proc_substr": "mount_WeChat",
+        # 微信必须跑 Wayland 原生：只有 Wayland QPA 才会通过 XDG portal 注册
+        # 全局快捷键（截图 Ctrl+Alt+A 才能在任意窗口里用）。
+        # 同时必须去掉 DISPLAY：微信只要看到 DISPLAY 就走 X11 抓屏，截图是空白；
+        # 没有 DISPLAY 它才用自己的 Wayland 捕获，截出来内容正常。
+        "launch": [
+            "env", "-u", "DISPLAY",
+            "QT_QPA_PLATFORM=wayland", "XDG_SESSION_TYPE=wayland",
+            "QT_SCALE_FACTOR_ROUNDING_POLICY=PassThrough",
+            "@HOME@/.local/bin/WeChatLinux_x86_64.AppImage",
+            "--ozone-platform=wayland",
+        ],
+    },
+    "qq": {
+        "app_ids": ["QQ", "qq"],
+        "win_class": None,
+        "win_name": "^QQ$",
+        "win_name_alt": None,
+        "proc_substr": "/opt/QQ/qq",
+        # 与 qq.desktop 的 Exec 保持一致：必须以 XWayland(xcb) 运行，
+        # 否则会起一个 Wayland 版的另一个实例。
+        "launch": ["/usr/bin/linuxqq", "--ozone-platform=x11"],
+    },
+}
+
+if APP not in CONFIG:
+    sys.stderr.write("usage: xwayland-app-toggle <wechat|qq>\n")
+    sys.exit(2)
+
+CFG = CONFIG[APP]
+
+# ---- 环境:合成器由 umbriel spawn 调起时 DISPLAY 可能缺失,自己探测 ----
+uid = os.getuid()
+XDG = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{uid}"
+wayland = os.environ.get("WAYLAND_DISPLAY") or "wayland-0"
+try:
+    xsocks = sorted(
+        int(f[1:]) for f in os.listdir("/tmp/.X11-unix")
+        if f.startswith("X") and f[1:].isdigit()
+    )
+except OSError:
+    xsocks = []
+display = os.environ.get("DISPLAY") or (":" + str(xsocks[0]) if xsocks else ":0")
+
+ENV = dict(os.environ, DISPLAY=display, XDG_RUNTIME_DIR=XDG, WAYLAND_DISPLAY=wayland)
+
+
+def run(cmd):
+    return subprocess.run(cmd, capture_output=True, text=True, env=ENV)
+
+
+def umbriel(*args):
+    return run(["umbriel"] + list(args))
+
+
+def umbriel_available():
+    """Umbriel 可执行文件存在不代表能连上：它可能只是装在系统里，
+    当前跑的是 labwc 这类别的合成器。以 IPC 能否应答为准。"""
+    if not shutil.which("umbriel"):
+        return False
+    out = umbriel("windows", "--json")
+    if out.returncode != 0:
+        return False
+    try:
+        return isinstance(json.loads(out.stdout or ""), list)
+    except json.JSONDecodeError:
+        return False
+
+
+MODE = "umbriel" if umbriel_available() else "x11"
+
+
+def proc_pid():
+    pat = CFG["proc_substr"].replace(".", r"\.")
+    out = run(["pgrep", "-af", pat])
+    best = None
+    for line in out.stdout.splitlines():
+        pid_s, _, args = line.partition(" ")
+        if "--type=" in args or "crashpad" in args or "zygote" in args:
+            continue
+        try:
+            pid = int(pid_s)
+        except ValueError:
+            continue
+        best = pid
+    return best
+
+
+def launch():
+    subprocess.Popen(CFG["launch"], env=ENV, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def sni_items():
+    out = run([
+        "dbus-send", "--session", "--print-reply", "--dest=org.kde.StatusNotifierWatcher",
+        "/StatusNotifierWatcher", "org.freedesktop.DBus.Properties.Get",
+        "string:org.kde.StatusNotifierWatcher", "string:RegisteredStatusNotifierItems",
+    ])
+    items = re.findall(r'"([^"]+)"', out.stdout)
+    res = []
+    for it in items:
+        if "/" not in it:
+            continue
+        bus, path = it.split("/", 1)
+        res.append((bus, "/" + path))
+    return res
+
+
+def bus_pid(bus):
+    out = run([
+        "dbus-send", "--session", "--print-reply", "--dest=org.freedesktop.DBus",
+        "/org/freedesktop/DBus", "org.freedesktop.DBus.GetConnectionUnixProcessID",
+        "string:" + bus,
+    ])
+    for line in out.stdout.splitlines():
+        if "uint32" in line:
+            try:
+                return int(line.split()[-1])
+            except ValueError:
+                return None
+    return None
+
+
+def sni_activate(pid):
+    """等价于左键点系统托盘图标。"""
+    if pid is None:
+        return False
+    hit = False
+    for bus, path in sni_items():
+        if bus_pid(bus) != pid:
+            continue
+        out = run([
+            "dbus-send", "--session", "--print-reply", "--dest=" + bus, path,
+            "org.kde.StatusNotifierItem.Activate", "int32:0", "int32:0",
+        ])
+        if "method return" in out.stdout:
+            hit = True
+    return hit
+
+
+def activate_from_tray():
+    """托盘项 Activate 能让应用 map 出窗口，但不会自己拿到键盘焦点
+    (它不是真实托盘点击,没有 activation token)。等窗口出现后显式聚焦。"""
+    for _ in range(20):
+        time.sleep(0.15)
+        w = find_visible()
+        if w:
+            focus(w)
+            return True
+    return False
+
+
+# ==============================================================================
+# X11 侧窗口工具（两种后端都用得到：找窗口 / 托盘 / 启动兜底）
+
+def x11_windows():
+    """X11 侧该应用的顶层窗口 [(id, state)]，state ∈ normal/iconic/withdrawn。"""
+    cmd = ["xdotool", "search"]
+    if CFG["win_class"]:
+        cmd += ["--class", CFG["win_class"]]
+    else:
+        cmd += ["--name", CFG["win_name"]]
+    ids = [l.strip() for l in run(cmd).stdout.split() if l.strip()]
+    if not ids and CFG.get("win_name_alt"):
+        cmd = ["xdotool", "search", "--name", CFG["win_name_alt"]]
+        ids = [l.strip() for l in run(cmd).stdout.split() if l.strip()]
+    res = []
+    for wid in ids:
+        prop = run(["xprop", "-id", wid, "WM_STATE"])
+        m = re.search(r"window state:\s*(\w+)", prop.stdout)
+        if not m:
+            continue  # 没有 WM_STATE → 不是顶层客户端窗口
+        net = run(["xprop", "-id", wid, "_NET_WM_STATE"]).stdout or ""
+        res.append((wid, m.group(1).lower(), "_NET_WM_STATE_HIDDEN" in net))
+    return res
+
+
+def x11_pid():
+    for wid, _, _ in x11_windows():
+        p = run(["xprop", "-id", wid, "_NET_WM_PID"])
+        m = re.search(r"=\s*(\d+)", p.stdout)
+        if m:
+            return int(m.group(1))
+    return None
+
+
+def x11_focused():
+    out = run(["xdotool", "getactivewindow"])
+    return out.stdout.strip() or None
+
+
+def x11_focus(wid):
+    run(["xdotool", "windowactivate", "--sync", wid])
+    run(["xdotool", "windowraise", wid])
+
+
+def x11_minimize(wid):
+    run(["xdotool", "windowminimize", wid])
+
+
+# ==============================================================================
+# Umbriel 后端
+
+def umbriel_windows():
+    out = umbriel("windows", "--json")
+    try:
+        return json.loads(out.stdout or "[]")
+    except json.JSONDecodeError:
+        return []
+
+
+def find_managed():
+    """umbriel 正在管理的该应用窗口(仅可见/最小化的窗口会被列出)。"""
+    for w in umbriel_windows():
+        if w.get("app_id") in CFG["app_ids"]:
+            return w
+    return None
+
+
+def find_visible():
+    """当前后端下「可见且未最小化」的目标窗口；Umbriel 返回 dict，X11 返回 wid。"""
+    if MODE == "umbriel":
+        w = find_managed()
+        if w and w.get("visible") and not w.get("minimized"):
+            return w
+        return None
+    for wid, state, hidden in x11_windows():
+        if state == "normal" and not hidden:
+            return wid
+    return None
+
+
+def focus(target):
+    """还原/置顶并聚焦。
+    Umbriel 只用 window-focus:它在游戏窗口(Looking Glass 等)content_type=game
+    之上也能稳定拿到焦点;而 window-focus-warp 会移动光标,可能重新触发游戏/虚拟机
+    的指针抓取,反而把焦点抢回去,所以不用。"""
+    wid = target if isinstance(target, str) else target["id"]
+    if MODE == "umbriel":
+        umbriel("msg", "window-focus", wid)
+    else:
+        x11_focus(wid)
+
+
+def main_umbriel():
+    w = find_managed()
+    if w:
+        wid = w["id"]
+        if w.get("minimized") or not w.get("visible"):
+            focus(wid)                              # 最小化/隐藏 -> 还原并聚焦
+        elif w.get("focused"):
+            umbriel("msg", "window-minimize", wid)  # 已聚焦且可见 -> 收起(不销毁)
+        else:
+            focus(wid)                              # 可见但被盖住 -> 置顶聚焦
+        return
+
+    # 不在 Umbriel 管理列表:应用在托盘(窗口 Withdrawn)或压根没开
+    pid = x11_pid() or proc_pid()
+    if pid is None:
+        launch()
+        return
+    if sni_activate(pid):
+        activate_from_tray()
+        return
+    launch()
+
+
+# ==============================================================================
+# 通用 X11 后端（labwc 等没有 Umbriel IPC 的合成器）
+
+def main_x11():
+    wins = x11_windows()
+    focused = x11_focused()
+    managed = [(wid, st, hid) for wid, st, hid in wins if st != "withdrawn"]
+
+    if managed:
+        if focused in [wid for wid, _, _ in managed]:
+            # 当前聚焦 -> 收起（最小化，窗口保持存活）
+            x11_minimize(focused)
+            return
+        visible = [wid for wid, st, hid in managed if st == "normal" and not hid]
+        target = (visible or [wid for wid, _, _ in managed])[0]
+        x11_focus(target)  # 还原 + 置顶聚焦
+        return
+
+    # 窗口不在管理列表：收进托盘（Withdrawn）或压根没开
+    pid = x11_pid() or proc_pid()
+    if pid is None:
+        launch()
+        return
+    if sni_activate(pid):
+        activate_from_tray()
+        return
+    launch()
+
+
+def main():
+    if MODE == "umbriel":
+        main_umbriel()
+    else:
+        main_x11()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,32 @@
+[shell]
+polkit_agent = true
+
+# krunner 风格的"输入即执行"入口:
+# 全局搜索 + freeform, 直接敲命令回车即可运行(如: libreoffice, systemctl restart docker)
+# 同时也保留 /run 前缀触发, 避免误触
+[shell.launcher.dmenu.entry.run]
+label = "Run"
+prefix = "run"
+global = true
+freeform = true
+exec = "{query}"
+
+# 录屏插件:按 Ctrl+Alt+S 时用 slurp 框选区域录制
+[plugin_settings."noctalia/screen_recorder"]
+video_source = "region"
+
+# 下拉终端(dropkitty):hide_on_focus_loss 开启后在此环境里会"刚显示就收起",
+# 所以保持默认 false —— 按 F12 再收一次(和 Guake 的"失焦收起"略有不同)。
+[plugin_settings."lowcache/dropkitty"]
+hide_on_focus_loss = false
+
+# ── QQ 常驻通知 ────────────────────────────────────────────────────────────
+# Linux QQ 的托盘不会闪烁,也没有未读角标。这里让 QQ 的通知"常驻不消失"
+# 作为补偿:消息来了通知一直挂在屏幕上,直到你打开 QQ 看(QQ 看完会自己撤回),
+# 或手动关闭。相当于把"未读"用一条不消失的通知显示出来。
+[notification]
+max_visible = 3          # 屏幕上最多同时显示 3 条常驻通知,多出的排队;消失一条才补上
+[notification.filter.qq]
+enabled = true
+match = "QQ"              # 匹配 app 名 / desktop-entry / category 里的 "QQ"
+override_duration = 0     # 0 = 常驻,不按倒计时自动消失

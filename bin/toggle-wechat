@@ -1,0 +1,5 @@
+#!/bin/bash
+# toggle-wechat: 显隐微信(Umbriel/Wayland 下的 XWayland 客户端)
+# 逻辑见 @HOME@/.local/bin/xwayland-app-toggle:
+#   可见 -> Umbriel 原生最小化;最小化 -> 还原;托盘 -> SNI Activate(等同点托盘)。
+exec python3 @HOME@/.local/bin/xwayland-app-toggle wechat

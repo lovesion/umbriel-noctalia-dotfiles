@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# winmenu — wofi 窗体操作菜单 for Umbriel
+# Alt+F3 绑定此脚本。弹出 wofi 菜单（紧凑样式，定位到目标窗口左上角），
+# 选择后对「打开菜单前聚焦的窗口」执行操作。
+set -euo pipefail
+export LANG="${LANG:-C.UTF-8}"
+
+# 1. 定位 Umbriel IPC socket
+SOCK="${UMBRIEL_SOCKET:-}"
+if [[ -z "$SOCK" ]]; then
+  SOCK="$(ls -1 /run/user/$(id -u)/umbriel-*.sock 2>/dev/null | head -1 || true)"
+fi
+[[ -n "$SOCK" ]] || { echo "no umbriel socket" >&2; exit 1; }
+msg() { UMBRIEL_SOCKET="$SOCK" umbriel msg "$@"; }
+
+# 2. 在 wofi 弹出前捕获聚焦窗口的 id / 坐标 / 输出
+WIN_INFO="$(UMBRIEL_SOCKET="$SOCK" umbriel windows -j \
+  | jq -r '[.[] | select(.focused==true)][0] // empty | "\(.id)\t\(.x)\t\(.y)\t\(.output)"' || true)"
+WIN_ID=""; WIN_X=""; WIN_Y=""; WIN_OUT=""
+if [[ -n "$WIN_INFO" ]]; then
+  IFS=$'\t' read -r WIN_ID WIN_X WIN_Y WIN_OUT <<<"$WIN_INFO"
+fi
+
+# 3. 菜单：标签 → 动作。WINDOWED=1 表示该动作接受 --window <id>；
+#    否则只作用于聚焦窗口，执行前需要先 window-focus 目标窗口。
+LABELS=(
+  "✕ 关闭窗口"
+  "━ 最小化"
+  "▣ 最大化(铺满)"
+  "⛶ 全屏"
+  "📌 固定(置顶)"
+  "◎ 居中"
+  "▤ 移入暂存区"
+)
+ACTIONS=(
+  "window-close"
+  "window-minimize"
+  "window-toggle-maximize-to-edges"
+  "window-toggle-fullscreen"
+  "window-toggle-pinned"
+  "window-center"
+  "window-move-to-scratchpad"
+)
+WINDOWED=(1 1 0 0 0 0 0)
+
+# 4. wofi 定位：紧凑样式；有目标窗口时贴它左上角弹出（KDE 式）
+STYLE="$HOME/.config/wofi/winmenu.css"
+WOFI_ARGS=(
+  --dmenu
+  --prompt "菜单"
+  --cache-file=/dev/null
+  --style "$STYLE"
+  --width 230
+  --lines 8
+)
+if [[ -n "$WIN_ID" ]]; then
+  WOFI_ARGS+=(--location top_left --xoffset "${WIN_X:-0}" --yoffset "${WIN_Y:-0}")
+  [[ -n "${WIN_OUT:-}" ]] && WOFI_ARGS+=(--monitor "$WIN_OUT")
+fi
+
+# 5. 弹菜单
+pkill -x wofi 2>/dev/null || true
+CHOICE="$(printf '%s\n' "${LABELS[@]}" \
+  | wofi "${WOFI_ARGS[@]}" 2>/dev/null | head -1 || true)"
+[[ -n "$CHOICE" ]] || exit 0
+
+IDX=""
+for i in "${!LABELS[@]}"; do
+  if [[ "${LABELS[$i]}" == "$CHOICE" ]]; then IDX="$i"; break; fi
+done
+[[ -n "$IDX" ]] || exit 0
+ACTION="${ACTIONS[$IDX]}"
+
+# 6. 执行：
+#    close / minimize 接受位置参数 <window-id>（不是 --window）；
+#    其余动作只作用于聚焦窗口，先 window-focus 再执行。
+if [[ -z "$WIN_ID" ]]; then
+  msg "$ACTION"
+  exit 0
+fi
+case "$IDX" in
+  0|1) msg "$ACTION" "$WIN_ID" ;;                      # close / minimize：位置 id
+  *)   msg window-focus "$WIN_ID"; msg "$ACTION" ;;    # 其余：先聚焦目标窗口
+esac

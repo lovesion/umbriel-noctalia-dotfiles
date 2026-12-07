@@ -1,0 +1,29 @@
+# Example outputs.toml — included from config.toml via [include].
+#
+# Generate the real one instead of copying this:
+#
+#   umbriel outputs                 # list connector names and modes
+#   noctalia-display ...            # or use the umbriel-displays bar plugin
+#
+# The plugin rewrites this file on every change, so keep [output.*] out of
+# config.toml: an including file overrides its includes anyway.
+#
+# Connector names differ per machine. "eDP-1" is the usual laptop panel; the
+# quoted descriptor form is what `umbriel outputs` prints when a connector name
+# is not stable.
+
+[output."eDP-1"]
+enabled = true
+mode = "2560x1600@165"      # MACHINE: pick a mode your panel advertises
+position = [0, 0]
+scale = 1
+hdr = "off"
+workspace_axis = "horizontal"
+
+# Second monitor example:
+# [output."DP-1"]
+# enabled = true
+# mode = "2560x1440@144"
+# position = [2560, 0]
+# scale = 1
+# hdr = "auto"

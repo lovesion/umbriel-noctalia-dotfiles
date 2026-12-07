@@ -1,0 +1,52 @@
+/* winmenu 紧凑样式：KDE 式窗口操作菜单，从窗口左上角弹出 */
+@define-color base      rgba(0, 0, 0, 0.85);
+@define-color text      #ffffff;
+@define-color highlight rgba(255, 255, 255, 0.14);
+
+#window {
+    background-color: @base;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+
+#outer-box {
+    margin: 0;
+    background-color: transparent;
+}
+
+#input {
+    margin: 0;
+    padding: 6px 10px;
+    background-color: transparent;
+    color: @text;
+    font-size: 10pt;
+    border: none;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+#scroll {
+    background-color: transparent;
+}
+
+#list {
+    background-color: transparent;
+}
+
+#entry {
+    margin: 1px 4px;
+    padding: 4px 8px;
+    background-color: transparent;
+    color: @text;
+    font-size: 10pt;
+    border-radius: 5px;
+}
+
+#entry:selected {
+    background-color: @highlight;
+    color: @text;
+}
+
+#entry image {
+    margin-right: 8px;
+}
